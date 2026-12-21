@@ -60,8 +60,8 @@
   #
   # Simple Frame Buffer
   #
-  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth|2772
-  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|1240
+  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth|1240
+  gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|2772
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferColorDepth|32
 
   #
