@@ -1,0 +1,10 @@
+## @file
+#  ace3v (OnePlus Ace 3V, SM7675) platform package.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+[Defines]
+  DEC_SPECIFICATION = 0x0001001B
+  PACKAGE_NAME      = ace3vPkg
+  PACKAGE_GUID      = A7C4E1F2-3B5D-4A69-8C0E-1F2D3B4A5C6E
+  PACKAGE_VERSION   = 0.1
