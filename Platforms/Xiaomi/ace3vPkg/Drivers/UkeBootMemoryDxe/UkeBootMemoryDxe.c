@@ -523,6 +523,105 @@ PublishInitrd (
 }
 
 //
+// Publish the payload volume the boot shim appended to the image, addressed by
+// the FAT boot sector at its start. Used when the bootloader hands over no
+// initrd the firmware can use (the ABL keeps the boot image ramdisk in
+// vendor_boot, so the payload travels after the firmware volume instead).
+//
+STATIC
+VOID
+PublishPayload (
+  IN UINT64  Base
+  )
+{
+  CONST UINT8  *Bpb;
+  UINT32       SectorBytes;
+  UINT32       TotalSectors;
+  UINT64       End;
+  EFI_STATUS   Status;
+  EFI_HANDLE   Handle;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Descriptor;
+
+  if ((Base == 0) || ((Base & 0x1FF) != 0)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: no payload volume (x1 0x%lx)\n", Base));
+    return;
+  }
+
+  Bpb = (CONST UINT8 *)(UINTN)Base;
+  DEBUG ((DEBUG_ERROR, "UKEMEM: payload head %02x %02x %02x %02x sig %02x%02x\n",
+          Bpb[0], Bpb[1], Bpb[2], Bpb[3], Bpb[0x1FF], Bpb[0x1FE]));
+  if (*(UINT16 *)(Bpb + 0x1FE) != 0xAA55) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: x1 0x%lx is not a FAT boot sector or MBR\n", Base));
+    return;
+  }
+
+  //
+  // Decide what the image is by parsing, not by looking for a partition-type
+  // byte: a bare FAT boot sector also has bytes in the partition-table area
+  // (they are boot code), so a type-byte test mistakes it for an MBR.
+  //
+  SectorBytes  = *(UINT16 *)(Bpb + 0x0B);
+  TotalSectors = *(UINT16 *)(Bpb + 0x13);
+  if (TotalSectors == 0) {
+    TotalSectors = *(UINT32 *)(Bpb + 0x20);
+  }
+
+  if ((SectorBytes != RAM_BLOCK_SIZE) || (TotalSectors == 0)) {
+    UINT32  PartStart = *(UINT32 *)(Bpb + 0x1BE + 8);
+    UINT32  PartCount = *(UINT32 *)(Bpb + 0x1BE + 12);
+
+    if ((PartStart != 0) && (PartCount != 0)) {
+      TotalSectors = PartStart + PartCount;
+      SectorBytes  = RAM_BLOCK_SIZE;
+      DEBUG ((DEBUG_ERROR, "UKEMEM: payload MBR partition at %u, %u sectors\n", PartStart, PartCount));
+    } else {
+      TotalSectors = 0;
+      SectorBytes  = 0;
+    }
+  } else {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: payload is a bare FAT, %u sectors\n", TotalSectors));
+  }
+
+  if ((SectorBytes != RAM_BLOCK_SIZE) || (TotalSectors == 0)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: payload sector %u total %u is unusable\n", SectorBytes, TotalSectors));
+    return;
+  }
+
+  End = Base + (UINT64)TotalSectors * SectorBytes;
+  Status = gDS->GetMemorySpaceDescriptor (Base, &Descriptor);
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: payload GCD type %u range 0x%lx +0x%lx\n",
+            (UINT32)Descriptor.GcdMemoryType, Descriptor.BaseAddress, Descriptor.Length));
+  }
+  DEBUG ((DEBUG_ERROR, "UKEMEM: payload volume at 0x%lx, %u sectors, end 0x%lx\n", Base, TotalSectors, End));
+
+  mMemStatus.InitrdStart = Base;
+  mMemStatus.InitrdEnd   = End;
+  mRamBase               = (UINT8 *)(UINTN)Base;
+  mMedia.MediaId          = 1;
+  mMedia.RemovableMedia   = FALSE;
+  mMedia.MediaPresent     = TRUE;
+  mMedia.LogicalPartition = FALSE;
+  mMedia.ReadOnly         = TRUE;
+  mMedia.WriteCaching     = FALSE;
+  mMedia.BlockSize        = RAM_BLOCK_SIZE;
+  mMedia.IoAlign          = 1;
+  mMedia.LastBlock        = (End - Base) / RAM_BLOCK_SIZE - 1;
+
+  Handle = NULL;
+  Status = gBS->InstallMultipleProtocolInterfaces (
+                  &Handle,
+                  &gEfiDevicePathProtocolGuid,
+                  &mDevicePath,
+                  &gEfiBlockIoProtocolGuid,
+                  &mBlockIo,
+                  NULL
+                  );
+  mMemStatus.InitrdPublished = EFI_ERROR (Status) ? 0 : 1;
+  DEBUG ((DEBUG_ERROR, "UKEMEM: payload block device 0x%lx size 0x%lx %r\n", Base, End - Base, Status));
+}
+
+//
 // The device runs under Gunyah and the hypervisor arms a virtual watchdog.
 // Android's gh_virt_wdt driver disables it during probe and pets it while
 // /dev/watchdog is open; XNU has no such driver, so the tablet resets about
@@ -567,6 +666,7 @@ UkeBootMemoryDxeEntry (
 {
   EFI_HOB_GUID_TYPE  *Hob;
   UINT64             Dtb;
+  UINT64             Payload;
   UINT64             Scm0;
   UINT64             Scm1;
   EFI_STATUS         Status;
@@ -590,7 +690,17 @@ UkeBootMemoryDxeEntry (
     return EFI_SUCCESS;
   }
 
-  Dtb = *(UINT64 *)GET_GUID_HOB_DATA (Hob);
+  Dtb     = ((UINT64 *)GET_GUID_HOB_DATA (Hob))[0];
+  Payload = ((UINT64 *)GET_GUID_HOB_DATA (Hob))[1];
+  DEBUG ((DEBUG_ERROR, "UKEMEM: x0 0x%lx x1 0x%lx\n", Dtb, Payload));
+
+  //
+  // The payload volume does not depend on the device tree, so publish it first:
+  // a tree the previous stage did not hand over must not cost the menu its only
+  // volume.
+  //
+  PublishPayload (Payload);
+
   if ((Dtb == 0) || ((Dtb & 3) != 0) || (FdtCheckHeader ((VOID *)(UINTN)Dtb) != 0)) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: x0 0x%lx is not a device tree\n", Dtb));
     return EFI_SUCCESS;

@@ -19,6 +19,11 @@ ASM_FUNC (_ModuleEntryPoint)
   msr   SPSel, #1
   isb
 
+  // Keep the second argument the previous stage passes in x1: the boot shim puts
+  // the payload volume address there, and x1 is scratch from here on.
+  adr   x2, ASM_PFX (gSecEntryArg1)
+  str   x1, [x2]
+
   // Keep x0 for the platform. It is the address of the DT a Linux-style boot
   // loader hands over. The slot is in this section, which is in RAM here.
   adr   x1, ASM_PFX (gSecEntryArg0)
@@ -77,4 +82,9 @@ ASM_PFX (MainEntryPoint):
   .align 3
   .global ASM_PFX (gSecEntryArg0)
 ASM_PFX (gSecEntryArg0):
+  .quad 0
+
+  // Second argument of the previous stage (payload volume address, or 0)
+  .global ASM_PFX (gSecEntryArg1)
+ASM_PFX (gSecEntryArg1):
   .quad 0
